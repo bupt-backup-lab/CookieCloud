@@ -4,6 +4,17 @@ const fs = require('fs');
 const logger = require('./utils/logger');
 const app = express();
 
+// Trust reverse proxy headers (required by express-rate-limit behind Nginx/Cloudflare)
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy !== undefined && trustProxy !== '') {
+    if (trustProxy === 'true') app.set('trust proxy', 1);
+    else if (trustProxy === 'false') app.set('trust proxy', false);
+    else if (!Number.isNaN(Number(trustProxy))) app.set('trust proxy', Number(trustProxy));
+    else app.set('trust proxy', trustProxy);
+} else {
+    app.set('trust proxy', 1);
+}
+
 const cors = require('cors');
 app.use(cors());
 
@@ -134,27 +145,24 @@ app.use(function (err, req, res, next) {
 });
 
 // graceful shutdown
-process.on('SIGTERM', async () => {
+const port = process.env.PORT || 8088;
+const server = app.listen(port, () => {
+    logger.info(`Server start on http://localhost:${port}${api_root}`);
+});
+
+process.on('SIGTERM', () => {
     logger.info('SIGTERM signal received.');
 
-    // close http server
     server.close(() => {
         logger.info('HTTP server closed.');
+        process.exit(0);
     });
 
-    // close cache
-    await cache.close();
-
-    // wait for log write
+    // fallback exit if keep-alive connections remain open
     setTimeout(() => {
         logger.info('Process terminated');
         process.exit(0);
-    }, 1000);
-});
-
-const port = process.env.PORT || 8088;
-app.listen(port, () => {
-    logger.info(`Server start on http://localhost:${port}${api_root}`);
+    }, 1000).unref();
 });
 
 function cookie_decrypt( uuid, encrypted, password, crypto_type = 'legacy' )
